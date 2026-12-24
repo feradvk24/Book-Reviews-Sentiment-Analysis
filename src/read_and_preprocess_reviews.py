@@ -3,6 +3,10 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import pyarrow as pa
+import pyarrow.parquet as pq
+from nltk.tokenize import word_tokenize
+
 DATASET_PATH = Path(__file__).resolve().parent.parent / "data" / "goodreads_reviews_spoiler_raw.json.gz"
 CONTROL_WHITESPACE = str.maketrans("", "", "\n\r\t")
 
@@ -10,6 +14,14 @@ CONTROL_WHITESPACE = str.maketrans("", "", "\n\r\t")
 def review_character_length(text: str) -> int:
     """Count characters excluding newlines, carriage returns and tabs."""
     return len(text.translate(CONTROL_WHITESPACE))
+
+
+def preprocess_review(review: dict) -> dict:
+    """Normalize review whitespace and add the number of word tokens."""
+    text = " ".join((review.get("review_text") or "").split())
+    tokens = word_tokenize(text, preserve_line=True)
+    words = [token for token in tokens if any(char.isalnum() for char in token)]
+    return {**review, "review_text": text, "tokens": words, "word_count": len(words)}
 
 
 def read_reviews(
@@ -64,6 +76,67 @@ def filter_reviews_by_genre(
             for line in reviews_file:
                 if json.loads(line)["book_id"] in book_ids:
                     output_file.write(line)
+
+        output_path.hardlink_to(temporary_path)
+
+    return output_path
+
+
+def preprocess_dataset(
+    input_path: str | Path,
+    output_path: str | Path,
+    batch_size: int = 10_000,
+    drop_review_scores: list[int] | None = None,
+    minimum_words: int = 0,
+) -> Path:
+    """Clean and tokenize reviews in batches, filtering by rating and word count."""
+    output_path = Path(output_path)
+    if output_path.exists():
+        raise FileExistsError(f"Output file already exists: {output_path}")
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive.")
+    if minimum_words < 0:
+        raise ValueError("minimum_words must be nonnegative.")
+
+    schema = pa.schema([
+        ("review_id", pa.string()),
+        ("book_id", pa.string()),
+        ("rating", pa.int8()),
+        ("review_text", pa.string()),
+        ("tokens", pa.list_(pa.string())),
+        ("word_count", pa.int32()),
+    ])
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    scores_to_drop = set(drop_review_scores or [])
+    batch = []
+
+    with TemporaryDirectory(dir=output_path.parent) as temporary_directory:
+        temporary_path = Path(temporary_directory) / output_path.name
+        with (
+            gzip.open(input_path, "rt", encoding="utf-8") as reviews_file,
+            pq.ParquetWriter(temporary_path, schema) as writer,
+        ):
+            for line in reviews_file:
+                review = json.loads(line)
+                rating = review.get("rating")
+                if rating not in (0, 1, 2, 3, 4, 5) or rating in scores_to_drop:
+                    continue
+
+                text = review.get("review_text")
+                if not isinstance(text, str) or not text.strip():
+                    continue
+
+                review = preprocess_review(review)
+                if review["word_count"] < minimum_words:
+                    continue
+
+                batch.append(review)
+                if len(batch) == batch_size:
+                    writer.write_table(pa.Table.from_pylist(batch, schema=schema))
+                    batch.clear()
+
+            if batch:
+                writer.write_table(pa.Table.from_pylist(batch, schema=schema))
 
         output_path.hardlink_to(temporary_path)
 
