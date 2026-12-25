@@ -1,7 +1,8 @@
 import gzip
 import json
+import re
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -16,9 +17,20 @@ def review_character_length(text: str) -> int:
     return len(text.translate(CONTROL_WHITESPACE))
 
 
-def preprocess_review(review: dict) -> dict:
+def preprocess_review(
+    review: dict,
+    remove_spoiler_tags: bool = False,
+    remove_urls: bool = False,
+) -> dict:
     """Normalize review whitespace and add the number of word tokens."""
-    text = " ".join((review.get("review_text") or "").split())
+    text = review.get("review_text") or ""
+    if remove_spoiler_tags:
+        text = text.replace("(view spoiler)", " ").replace("(hide spoiler)", " ")
+        text = text.replace("[", " ").replace("]", " ")
+    if remove_urls:
+        text = re.sub(r"\b(?:https?://|www\.)\S+", " ", text, flags=re.IGNORECASE)
+
+    text = " ".join(text.split())
     tokens = word_tokenize(text, preserve_line=True)
     words = [token for token in tokens if any(char.isalnum() for char in token)]
     return {**review, "review_text": text, "tokens": words, "word_count": len(words)}
@@ -67,8 +79,9 @@ def filter_reviews_by_genre(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with TemporaryDirectory(dir=output_path.parent) as temporary_directory:
-        temporary_path = Path(temporary_directory) / output_path.name
+    with NamedTemporaryFile(dir=output_path.parent, delete_on_close=False) as temporary_file:
+        temporary_path = Path(temporary_file.name)
+        temporary_file.close()
         with (
             gzip.open(full_reviews_dataset, "rt", encoding="utf-8") as reviews_file,
             gzip.open(temporary_path, "wt", encoding="utf-8") as output_file,
@@ -88,6 +101,8 @@ def preprocess_dataset(
     batch_size: int = 10_000,
     drop_review_scores: list[int] | None = None,
     minimum_words: int = 0,
+    remove_spoiler_tags: bool = False,
+    remove_urls: bool = False,
 ) -> Path:
     """Clean and tokenize reviews in batches, filtering by rating and word count."""
     output_path = Path(output_path)
@@ -110,8 +125,9 @@ def preprocess_dataset(
     scores_to_drop = set(drop_review_scores or [])
     batch = []
 
-    with TemporaryDirectory(dir=output_path.parent) as temporary_directory:
-        temporary_path = Path(temporary_directory) / output_path.name
+    with NamedTemporaryFile(dir=output_path.parent, delete_on_close=False) as temporary_file:
+        temporary_path = Path(temporary_file.name)
+        temporary_file.close()
         with (
             gzip.open(input_path, "rt", encoding="utf-8") as reviews_file,
             pq.ParquetWriter(temporary_path, schema) as writer,
@@ -126,8 +142,8 @@ def preprocess_dataset(
                 if not isinstance(text, str) or not text.strip():
                     continue
 
-                review = preprocess_review(review)
-                if review["word_count"] < minimum_words:
+                review = preprocess_review(review, remove_spoiler_tags, remove_urls)
+                if not review["review_text"] or review["word_count"] < minimum_words:
                     continue
 
                 batch.append(review)
