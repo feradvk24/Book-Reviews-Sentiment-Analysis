@@ -10,6 +10,11 @@ from nltk.tokenize import word_tokenize
 
 DATASET_PATH = Path(__file__).resolve().parent.parent / "data" / "goodreads_reviews_spoiler_raw.json.gz"
 CONTROL_WHITESPACE = str.maketrans("", "", "\n\r\t")
+RATING_SCORE = r"(?:[1-5](?:\.\d+)?|one|two|three|four|five)"
+RATING_PATTERN = re.compile(
+    rf"\b{RATING_SCORE}[\s-]*stars?\b|\b{RATING_SCORE}\s*(?:/|out of)\s*(?:5|five)\b(?:[\s-]*stars?\b)?",
+    re.IGNORECASE,
+)
 
 
 def review_character_length(text: str) -> int:
@@ -21,6 +26,7 @@ def preprocess_review(
     review: dict,
     remove_spoiler_tags: bool = False,
     remove_urls: bool = False,
+    mask_rating_mentions: bool = False,
 ) -> dict:
     """Normalize review whitespace and add the number of word tokens."""
     text = review.get("review_text") or ""
@@ -29,6 +35,8 @@ def preprocess_review(
         text = text.replace("[", " ").replace("]", " ")
     if remove_urls:
         text = re.sub(r"\b(?:https?://|www\.)\S+", " ", text, flags=re.IGNORECASE)
+    if mask_rating_mentions:
+        text = RATING_PATTERN.sub("RATING_MENTION", text)
 
     text = " ".join(text.split())
     tokens = word_tokenize(text, preserve_line=True)
@@ -103,6 +111,7 @@ def preprocess_dataset(
     minimum_words: int = 0,
     remove_spoiler_tags: bool = False,
     remove_urls: bool = False,
+    mask_rating_mentions: bool = False,
 ) -> Path:
     """Clean and tokenize reviews in batches, filtering by rating and word count."""
     output_path = Path(output_path)
@@ -145,6 +154,9 @@ def preprocess_dataset(
                 review = preprocess_review(review, remove_spoiler_tags, remove_urls)
                 if not review["review_text"] or review["word_count"] < minimum_words:
                     continue
+
+                if mask_rating_mentions and RATING_PATTERN.search(review["review_text"]):
+                    review = preprocess_review(review, mask_rating_mentions=True)
 
                 batch.append(review)
                 if len(batch) == batch_size:
