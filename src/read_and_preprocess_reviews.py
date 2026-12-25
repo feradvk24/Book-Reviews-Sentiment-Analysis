@@ -6,7 +6,7 @@ from tempfile import NamedTemporaryFile
 
 import pyarrow as pa
 import pyarrow.parquet as pq
-from nltk.tokenize import word_tokenize
+from nltk.tokenize import TweetTokenizer
 
 DATASET_PATH = Path(__file__).resolve().parent.parent / "data" / "goodreads_reviews_spoiler_raw.json.gz"
 CONTROL_WHITESPACE = str.maketrans("", "", "\n\r\t")
@@ -24,6 +24,7 @@ def review_character_length(text: str) -> int:
 
 def preprocess_review(
     review: dict,
+    tokenizer: TweetTokenizer,
     remove_spoiler_tags: bool = False,
     remove_urls: bool = False,
     mask_rating_mentions: bool = False,
@@ -39,7 +40,7 @@ def preprocess_review(
         text = RATING_PATTERN.sub("RATING_MENTION", text)
 
     text = " ".join(text.split())
-    tokens = word_tokenize(text, preserve_line=True)
+    tokens = tokenizer.tokenize(text)
     words = [token for token in tokens if any(char.isalnum() for char in token)]
     return {**review, "review_text": text, "tokens": words, "word_count": len(words)}
 
@@ -131,6 +132,7 @@ def preprocess_dataset(
         ("word_count", pa.int32()),
     ])
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    tokenizer = TweetTokenizer()
     scores_to_drop = set(drop_review_scores or [])
     batch = []
 
@@ -151,12 +153,12 @@ def preprocess_dataset(
                 if not isinstance(text, str) or not text.strip():
                     continue
 
-                review = preprocess_review(review, remove_spoiler_tags, remove_urls)
+                review = preprocess_review(review, tokenizer, remove_spoiler_tags, remove_urls)
                 if not review["review_text"] or review["word_count"] < minimum_words:
                     continue
 
                 if mask_rating_mentions and RATING_PATTERN.search(review["review_text"]):
-                    review = preprocess_review(review, mask_rating_mentions=True)
+                    review = preprocess_review(review, tokenizer, mask_rating_mentions=True)
 
                 batch.append(review)
                 if len(batch) == batch_size:
