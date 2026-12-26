@@ -1,8 +1,11 @@
 import numpy as np
 import pandas as pd
+from sklearn.base import clone
 from sklearn.feature_extraction.text import CountVectorizer, TfidfTransformer
 from sklearn.model_selection import cross_validate
 from sklearn.pipeline import Pipeline
+
+from src.config import RANDOM_STATE
 
 
 def create_pipeline(
@@ -13,6 +16,10 @@ def create_pipeline(
     use_tfidf: bool = True,
 ) -> Pipeline:
     """Create a text classification pipeline for the supplied classifier."""
+    classifier = clone(classifier)
+    if classifier.get_params(deep=False).get("random_state", RANDOM_STATE) is None:
+        classifier.set_params(random_state=RANDOM_STATE)
+
     return Pipeline([
         ("bow", CountVectorizer(
             tokenizer=str.split,
