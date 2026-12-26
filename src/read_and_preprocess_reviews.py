@@ -1,6 +1,7 @@
 import gzip
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -20,6 +21,18 @@ RATING_PATTERN = re.compile(
 def review_character_length(text: str) -> int:
     """Count characters excluding newlines, carriage returns and tabs."""
     return len(text.translate(CONTROL_WHITESPACE))
+
+
+def count_ngrams(words: list[str], ngram_size: int) -> Counter:
+    """Count consecutive sequences of words of the specified length."""
+    if ngram_size < 1:
+        raise ValueError("ngram_size must be positive.")
+
+    counts = Counter()
+    for i in range(len(words) - ngram_size + 1):
+        counts[" ".join(words[i:i + ngram_size])] += 1
+
+    return counts
 
 
 def preprocess_review(
