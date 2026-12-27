@@ -2,10 +2,21 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.feature_extraction.text import CountVectorizer, TfidfTransformer
+from sklearn.metrics import make_scorer, precision_score, recall_score
 from sklearn.model_selection import ParameterGrid, cross_validate
 from sklearn.pipeline import Pipeline
 
 from src.config import RANDOM_STATE
+
+
+def get_scoring() -> dict:
+    return {
+        "f1_macro": "f1_macro",
+        "precision_macro": make_scorer(precision_score, average="macro", zero_division=0),
+        "balanced_accuracy": "balanced_accuracy",
+        "recall_negative": make_scorer(recall_score, pos_label=0, zero_division=0),
+        "recall_positive": "recall",
+    }
 
 
 def create_pipeline(
