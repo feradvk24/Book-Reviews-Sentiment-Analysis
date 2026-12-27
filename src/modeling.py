@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.feature_extraction.text import CountVectorizer, TfidfTransformer
-from sklearn.model_selection import cross_validate
+from sklearn.model_selection import ParameterGrid, cross_validate
 from sklearn.pipeline import Pipeline
 
 from src.config import RANDOM_STATE
@@ -47,25 +47,21 @@ def evaluate_pipeline(pipeline: Pipeline, X, y, cv, scoring: dict) -> pd.DataFra
 
 
 def evaluate_parameter(pipeline: Pipeline, X, y, cv, scoring: dict, parameters: dict) -> dict:
-    """Compare values of one pipeline parameter and return the best setting."""
-    if len(parameters) != 1:
-        raise ValueError("Exactly one parameter must be evaluated at a time.")
-
-    parameter, values = next(iter(parameters.items()))
+    """Compare pipeline parameter configurations and return the best setting."""
     best_score = -np.inf
     best_params = {}
 
-    for value in values:
-        candidate = clone(pipeline).set_params(**{parameter: value})
+    for params in ParameterGrid(parameters):
+        candidate = clone(pipeline).set_params(**params)
         results = evaluate_pipeline(candidate, X, y, cv, scoring)
-        print(f"{parameter}: {value}")
+        print(f"Parameters: {params}")
         print(results.round(4))
         print()
 
         score = results.loc["f1_macro", "Validation mean"]
         if score > best_score:
             best_score = score
-            best_params = {parameter: value}
+            best_params = params
 
     if not best_params:
         raise ValueError("No valid parameter result was found.")
