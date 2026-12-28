@@ -16,6 +16,7 @@ RATING_PATTERN = re.compile(
     rf"\b{RATING_SCORE}[\s-]*stars?\b|\b{RATING_SCORE}\s*(?:/|out of)\s*(?:5|five)\b(?:[\s-]*stars?\b)?",
     re.IGNORECASE,
 )
+STANDALONE_DECIMAL_PATTERN = re.compile(r"(?<![\w.])(?:[1-4]\.\d+|5\.0+)(?!\w|\.\d)")
 
 
 def review_character_length(text: str) -> int:
@@ -41,6 +42,7 @@ def preprocess_review(
     remove_spoiler_tags: bool = False,
     remove_urls: bool = False,
     mask_rating_mentions: bool = False,
+    mask_standalone_decimals: bool = False,
 ) -> dict:
     """Normalize review whitespace and add the number of word tokens."""
     text = review.get("review_text") or ""
@@ -51,6 +53,8 @@ def preprocess_review(
         text = re.sub(r"\b(?:https?://|www\.)\S+", " ", text, flags=re.IGNORECASE)
     if mask_rating_mentions:
         text = RATING_PATTERN.sub("RATING_MENTION", text)
+    if mask_standalone_decimals:
+        text = STANDALONE_DECIMAL_PATTERN.sub("RATING_MENTION", text)
 
     text = " ".join(text.split())
     tokens = tokenizer.tokenize(text)
@@ -126,6 +130,7 @@ def preprocess_dataset(
     remove_spoiler_tags: bool = False,
     remove_urls: bool = False,
     mask_rating_mentions: bool = False,
+    mask_standalone_decimals: bool = False,
 ) -> Path:
     """Clean and tokenize reviews in batches, filtering by rating and word count."""
     output_path = Path(output_path)
@@ -170,8 +175,15 @@ def preprocess_dataset(
                 if not review["review_text"] or review["word_count"] < minimum_words:
                     continue
 
-                if mask_rating_mentions and RATING_PATTERN.search(review["review_text"]):
-                    review = preprocess_review(review, tokenizer, mask_rating_mentions=True)
+                text = review["review_text"]
+                has_rating = mask_rating_mentions and RATING_PATTERN.search(text)
+                has_decimal = mask_standalone_decimals and STANDALONE_DECIMAL_PATTERN.search(text)
+                if has_rating or has_decimal:
+                    review = preprocess_review(
+                        review, tokenizer,
+                        mask_rating_mentions=mask_rating_mentions,
+                        mask_standalone_decimals=mask_standalone_decimals,
+                    )
 
                 batch.append(review)
                 if len(batch) == batch_size:
