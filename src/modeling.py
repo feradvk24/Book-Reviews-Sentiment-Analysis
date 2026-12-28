@@ -2,11 +2,12 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.feature_extraction.text import CountVectorizer, TfidfTransformer
-from sklearn.metrics import make_scorer, precision_score, recall_score
+from sklearn.metrics import balanced_accuracy_score, f1_score, make_scorer, precision_score, recall_score
 from sklearn.model_selection import ParameterGrid, cross_validate
 from sklearn.pipeline import Pipeline
 
 from src.config import RANDOM_STATE
+from src.data_loader import load_review_split
 
 
 def get_scoring() -> dict:
@@ -79,3 +80,36 @@ def evaluate_parameter(pipeline: Pipeline, X, y, cv, scoring: dict, parameters: 
 
     print(f"Best parameters: {best_params}")
     return best_params
+
+
+def get_classification_scores(y_true, y_pred) -> dict:
+    """Calculate the project's evaluation metrics for predicted labels."""
+    return {
+        "f1_macro": f1_score(y_true, y_pred, average="macro", zero_division=0),
+        "precision_macro": precision_score(y_true, y_pred, average="macro", zero_division=0),
+        "balanced_accuracy": balanced_accuracy_score(y_true, y_pred),
+        "recall_negative": recall_score(y_true, y_pred, pos_label=0, zero_division=0),
+        "recall_positive": recall_score(y_true, y_pred, pos_label=1, zero_division=0),
+    }
+
+
+def compare_masked_versus_unmasked_model(
+    unmasked_model, masked_model, unmasked_dataset_path, masked_dataset_path,
+    split_path, unmasked_threshold: float, masked_threshold: float,
+) -> pd.DataFrame:
+    """Compare fitted models on matching masked and unmasked test reviews."""
+    X_test, y_test = load_review_split(unmasked_dataset_path, split_path, split="test")
+    X_test_masked, y_test_masked = load_review_split(masked_dataset_path, split_path, split="test")
+    if not X_test.index.equals(X_test_masked.index) or not y_test.equals(y_test_masked):
+        raise ValueError("The masked and unmasked test reviews must match.")
+
+    unmasked_predictions = (unmasked_model.decision_function(X_test) > unmasked_threshold).astype(int)
+    masked_predictions = (masked_model.decision_function(X_test_masked) > masked_threshold).astype(int)
+
+    results = {
+        "Unmasked": get_classification_scores(y_test, unmasked_predictions),
+        "Masked": get_classification_scores(y_test, masked_predictions),
+    }
+
+    print(f"Test reviews: {len(y_test):,}")
+    return pd.DataFrame.from_dict(results, orient="index").rename_axis("model")
